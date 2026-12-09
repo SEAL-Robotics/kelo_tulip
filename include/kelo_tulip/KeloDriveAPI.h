@@ -44,6 +44,9 @@
 #ifndef KELOTULIP_KELODRIVEAPI_H_
 #define KELOTULIP_KELODRIVEAPI_H_
 
+#include <stddef.h>
+#include <stdint.h>
+
 // processdata structures and global user defined types
 
 #define STAT1_ENABLED1          0x0001
@@ -64,6 +67,8 @@
 
 #define STAT2_UNUSED			0x0000
 
+/* Drive firmware with a 174-byte TxPDO (KD165 firmware KD_VA_01_22). Several
+ * field names are an older drive's; the README lists what each field is. */
 typedef struct PACKED{
   uint16_t      ddata;
   uint16_t      status1;            // Status bits as defined in STAT1_
@@ -108,6 +113,90 @@ typedef struct PACKED{
   float         pressure;           // barometric pressure in Pa absolute
   float         current_in;         // current input
 }txpdo1_t;
+
+/* Drive firmware with a 170-byte TxPDO (KELO KD100a document; the object 0x6000
+ * entries in order). The RxPDO is the 38-byte rxpdo1_t below, the same in both
+ * layouts. The master takes the layout from the slave's mapped sizes
+ * (DriveSample.h), never from the product id.
+ *
+ * Status bits are the same in both layouts: only the names differ. The
+ * STAT1_* names above are the older drive's; those below are KELO's. */
+#define STAT1_MOTOR_STATE_B0      0x0001  /* Motor state, 2-bit field B1:B0: 1 stop, 3 run, 0 and 2 transitional */
+#define STAT1_MOTOR_STATE_B1      0x0002
+#define STAT1_OSSD_OK             0x0004  /* OSSD signals available (1 = OK) */
+#define STAT1_PS_OK               0x0008  /* Power stage has no fault (1 = OK) */
+#define STAT1_LOW_VOLTAGE_ERR     0x0040
+#define STAT1_HIGH_VOLTAGE_ERR    0x0080
+#define STAT1_HIGH_CURRENT_ERR    0x0100
+#define STAT1_HIGH_TEMP_ERR       0x0200
+#define STAT1_EXT_DISABLE_ERR     0x0400  /* An OSSD signal is open or absent: safe torque off */
+#define STAT1_OVER_SPEED_ERR      0x0800
+#define STAT1_ECAT_WDOG_ERR       0x1000  /* No valid process data for 100 ms */
+#define STAT1_M2_ENC_ERR          0x2000
+#define STAT1_M1_ENC_ERR          0x4000
+#define STAT1_RED_ENC_ERR         0x8000
+
+#define STAT2_M2_SENSOR_OK        0x0001  /* 1 = OK */
+#define STAT2_M1_SENSOR_OK        0x0002  /* 1 = OK */
+#define STAT2_OVER_VOLTAGE_ERR    0x0004
+#define STAT2_UNDER_VOLTAGE_ERR   0x0008
+#define STAT2_OVER_CURRENT_ERR    0x0010
+#define STAT2_OVER_TEMP_ERR       0x0020
+#define STAT2_UNDER_TEMP_ERR      0x0040
+#define STAT2_M2_UNDER_TEMP_ERR   0x0080
+#define STAT2_M2_OVER_TEMP_ERR    0x0100
+#define STAT2_M1_UNDER_TEMP_ERR   0x0200
+#define STAT2_M1_OVER_TEMP_ERR    0x0400
+#define STAT2_INT_SENSOR_OK       0x0800  /* 1 = OK: set on a healthy drive, not an error */
+#define STAT2_DRIVE2_ERR          0x1000
+#define STAT2_DRIVE1_ERR          0x2000
+#define STAT2_OSSD1_ERR           0x4000
+#define STAT2_OSSD2_ERR           0x8000
+
+typedef struct PACKED{
+  uint16_t      Ddata;                    /* Reserved */
+  uint16_t      Status1;                  /* Status word 1 */
+  uint16_t      Status2;                  /* Status word 2 */
+  uint64_t      Loop_ts;                  /* ns since power-up, end of each internal control-loop iteration */
+  uint64_t      Ecat_ts;                  /* ns since power-up, each EtherCAT process data update */
+  float         M1_position;              /* rad, 0..2PI, relative to power-up */
+  float         M1_velocity;              /* rad/s */
+  float         M1_torque;                /* normalised, -1..+1 */
+  float         M1_temperature;           /* raw value, lookup table */
+  float         M1_mv1;                   /* Reserved */
+  float         M1_mv2;
+  float         M1_mv3;
+  float         M1_mv4;
+  float         M1_mv5;
+  float         M2_position;
+  float         M2_velocity;
+  float         M2_torque;
+  float         M2_temperature;
+  float         M2_mv1;
+  float         M2_mv2;
+  float         M2_mv3;
+  float         M2_mv4;
+  float         M2_mv5;
+  float         Pivot_position;           /* rad, 0..2PI, absolute */
+  float         Pivot_velocity;           /* rad/s */
+  float         Sys_bus_voltage;          /* V */
+  float         Sys_bus_current;          /* A, negative while regenerating */
+  float         Sys_board_temperature;    /* degC */
+  float         Sys_ps_temperature;       /* raw value, lookup table */
+  float         Gen_mv1;                  /* Reserved */
+  float         Gen_mv2;
+  float         Gen_mv3;
+  float         Gen_mv4;
+  float         Gen_mv5;
+  float         Gen_mv6;
+  float         Gen_mv7;
+  float         Gen_mv8;
+  float         Gen_mv9;
+  float         Gen_mv10;
+  float         Gen_mv11;
+  float         Gen_mv12;
+  float         Gen_mv13;
+}txpdo_kd1xxa_t;
 
 /* SMARTWHEEL SETPOINT MODES
  
@@ -174,6 +263,62 @@ typedef struct PACKED{
   float         limit2_n;          // Lower limit 2
   uint64_t      timestamp;         // EtherCAT timestamp (ns) setpoint execution
 }rxpdo1_t;
+
+#ifdef __cplusplus
+static_assert(sizeof(rxpdo1_t) == 38, "RxPDO is 38 bytes in both drive layouts");
+static_assert(offsetof(rxpdo1_t, dcmd) == 0, "RxPDO Dcmd");
+static_assert(offsetof(rxpdo1_t, command1) == 2, "RxPDO Command1");
+static_assert(offsetof(rxpdo1_t, command2) == 4, "RxPDO Command2");
+static_assert(offsetof(rxpdo1_t, setpoint1) == 6, "RxPDO Setpoint1");
+static_assert(offsetof(rxpdo1_t, setpoint2) == 10, "RxPDO Setpoint2");
+static_assert(offsetof(rxpdo1_t, limit1_p) == 14, "RxPDO Limit1_p");
+static_assert(offsetof(rxpdo1_t, limit1_n) == 18, "RxPDO Limit1_n");
+static_assert(offsetof(rxpdo1_t, limit2_p) == 22, "RxPDO Limit2_p");
+static_assert(offsetof(rxpdo1_t, limit2_n) == 26, "RxPDO Limit2_n");
+static_assert(offsetof(rxpdo1_t, timestamp) == 30, "RxPDO Timestamp");
+
+static_assert(sizeof(txpdo1_t) == 174, "legacy TxPDO is 174 bytes");
+static_assert(offsetof(txpdo1_t, status1) == 2, "legacy Status1");
+static_assert(offsetof(txpdo1_t, status2) == 4, "legacy Status2");
+static_assert(offsetof(txpdo1_t, sensor_ts) == 6, "legacy Loop_ts");
+static_assert(offsetof(txpdo1_t, setpoint_ts) == 14, "legacy Ecat_ts");
+static_assert(offsetof(txpdo1_t, encoder_1) == 22, "legacy M1_position");
+static_assert(offsetof(txpdo1_t, velocity_1) == 26, "legacy M1_velocity");
+static_assert(offsetof(txpdo1_t, current_1_q) == 34, "legacy M1 torque");
+static_assert(offsetof(txpdo1_t, temperature_1) == 66, "legacy M1_temperature");
+static_assert(offsetof(txpdo1_t, encoder_2) == 70, "legacy M2_position");
+static_assert(offsetof(txpdo1_t, velocity_2) == 74, "legacy M2_velocity");
+static_assert(offsetof(txpdo1_t, current_2_q) == 82, "legacy M2 torque");
+static_assert(offsetof(txpdo1_t, temperature_2) == 114, "legacy M2_temperature");
+static_assert(offsetof(txpdo1_t, encoder_pivot) == 118, "legacy Pivot_position");
+static_assert(offsetof(txpdo1_t, velocity_pivot) == 122, "legacy Pivot_velocity");
+static_assert(offsetof(txpdo1_t, voltage_bus) == 126, "legacy Sys_bus_voltage");
+static_assert(offsetof(txpdo1_t, imu_ts) == 130, "legacy first Gen_mv");
+static_assert(offsetof(txpdo1_t, temperature_imu) == 162, "legacy Sys_board_temperature");
+static_assert(offsetof(txpdo1_t, pressure) == 166, "legacy Sys_ps_temperature");
+static_assert(offsetof(txpdo1_t, current_in) == 170, "legacy Sys_bus_current");
+
+static_assert(sizeof(txpdo_kd1xxa_t) == 170, "KD1xxa TxPDO is 170 bytes");
+static_assert(offsetof(txpdo_kd1xxa_t, Status1) == 2, "KD1xxa Status1");
+static_assert(offsetof(txpdo_kd1xxa_t, Status2) == 4, "KD1xxa Status2");
+static_assert(offsetof(txpdo_kd1xxa_t, Loop_ts) == 6, "KD1xxa Loop_ts");
+static_assert(offsetof(txpdo_kd1xxa_t, Ecat_ts) == 14, "KD1xxa Ecat_ts");
+static_assert(offsetof(txpdo_kd1xxa_t, M1_position) == 22, "KD1xxa M1_position");
+static_assert(offsetof(txpdo_kd1xxa_t, M1_velocity) == 26, "KD1xxa M1_velocity");
+static_assert(offsetof(txpdo_kd1xxa_t, M1_torque) == 30, "KD1xxa M1_torque");
+static_assert(offsetof(txpdo_kd1xxa_t, M1_temperature) == 34, "KD1xxa M1_temperature");
+static_assert(offsetof(txpdo_kd1xxa_t, M2_position) == 58, "KD1xxa M2_position");
+static_assert(offsetof(txpdo_kd1xxa_t, M2_velocity) == 62, "KD1xxa M2_velocity");
+static_assert(offsetof(txpdo_kd1xxa_t, M2_torque) == 66, "KD1xxa M2_torque");
+static_assert(offsetof(txpdo_kd1xxa_t, M2_temperature) == 70, "KD1xxa M2_temperature");
+static_assert(offsetof(txpdo_kd1xxa_t, Pivot_position) == 94, "KD1xxa Pivot_position");
+static_assert(offsetof(txpdo_kd1xxa_t, Pivot_velocity) == 98, "KD1xxa Pivot_velocity");
+static_assert(offsetof(txpdo_kd1xxa_t, Sys_bus_voltage) == 102, "KD1xxa Sys_bus_voltage");
+static_assert(offsetof(txpdo_kd1xxa_t, Sys_bus_current) == 106, "KD1xxa Sys_bus_current");
+static_assert(offsetof(txpdo_kd1xxa_t, Sys_board_temperature) == 110, "KD1xxa Sys_board_temperature");
+static_assert(offsetof(txpdo_kd1xxa_t, Sys_ps_temperature) == 114, "KD1xxa Sys_ps_temperature");
+static_assert(offsetof(txpdo_kd1xxa_t, Gen_mv13) == 166, "KD1xxa Gen_mv13");
+#endif
 
 
 #endif // KELOTULIP_KELODRIVEAPI_H_
