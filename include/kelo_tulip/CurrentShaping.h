@@ -42,9 +42,10 @@ constexpr float LEGACY_MAX_PIVOT_ERROR = static_cast<float>(M_PI * 0.25f);
 //! The slew only sees this much of a step; the EtherCAT loop runs at 1 kHz.
 constexpr float SLEW_MAX_DT_SEC = 0.003f;
 //! A gap this long between control cycles means the driver was paused. Just
-//! above the 100 ms the hubs keep driving after their last setpoint
-//! (rxdata.timestamp = current_ts + 100 ms in PlatformDriver::doControl): a
-//! shorter gap leaves them moving, and resetting then would brake and re-ramp.
+//! above the 100 ms the hubs keep driving after their last setpoint (the
+//! 174-byte layout's rxdata.timestamp is current_ts + 100 ms; a drive of the
+//! 170-byte layout has its 100 ms EtherCAT watchdog): a shorter gap leaves
+//! them moving, and resetting then would brake and re-ramp.
 constexpr float PAUSE_GAP_SEC = 0.12f;
 //! Floor for reorientMinScale while re-orient-first is on: near 0 the base
 //! would stall waiting on a caster that has no torque to turn.

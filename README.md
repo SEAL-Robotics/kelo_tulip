@@ -40,6 +40,9 @@
 >   for as long as a drive is in safe torque off;
 > - `platform_driver` exits (non-zero) once its EtherCAT loop has stopped, so a
 >   process supervisor can restart it instead of it idling with dead drives.
+> - `platform_driver` reads both TxPDO layouts KELO's drives come with (174 and
+>   170 bytes), chosen per slave from the mapped sizes at start-up, and refuses
+>   to start on any other size (see "Drive process data layouts").
 >
 > Licensing is unchanged from upstream: see [LICENSE](LICENSE).
 
@@ -57,7 +60,7 @@ slave is power-cycled.
 
 A black box keeps the last `blackbox.history_s` (2) seconds of the loop, per
 wheel: `sensor_ts`, `voltage_bus`, `current_in`, `status1`, `status2`, the
-commanded enable, setpoints and current limits, measured iq, plus the WKC. On a
+commanded enable, setpoints and current limits, measured torque (`iq`), plus the WKC. On a
 WKC error, a lost slave or a wheel recovery it writes
 `ecat_<date>-<time>_<n>_<reason>.csv` into `blackbox.dir` (default
 `$ROS_HOME/kelo_tulip/ethercat_dumps`), `blackbox.post_trigger_s` (0.5) after
@@ -76,6 +79,53 @@ The [KELO Drive](https://www.kelo-robotics.com/technologies/#kelo-drives) is the
 After mechanically connecting the KELO Drives to your platform, you only need to connect them to power via an XT-60 power connector and to your computer via an EtherCAT cable. For multiple wheels, you should either use a Beckhoff Ethernet Switch or one of the KELO power distribution boards. After the wheels are powered and connected to your computer via EtherCAT, the software in this repository will help you make your robot move. 
 
 You can move your mobile platform via a joypad for test purposes or use any software that publishes ROS `geometry_msgs/Twist` messages to the `cmd_vel` topic. See the Interface section below. The software can also be used without ROS. Please contact the developers for that.
+
+## Drive process data layouts
+
+Drive firmware comes with one of two TxPDO layouts (the RxPDO, 38 bytes, is
+the same). `platform_driver` picks the layout per EtherCAT slave at start-up
+from the sizes the slave maps, never from its product id, and logs it:
+
+| Slave maps (input / output bytes) | Layout | Struct |
+| --- | --- | --- |
+| 174 / 38 | KD165 firmware KD_VA_01_22 | `txpdo1_t` |
+| 170 / 38 | KD100a document; KELO's revised KD165 PDO | `txpdo_kd1xxa_t` |
+
+Any other pair of sizes is an error naming the wheel, slave, product id and
+sizes, and the driver does not start: reading a layout's struct from a
+different layout's image would give plausible but wrong values. The accepted
+product ids are `0x01705011`, `0x17010091`, `0x02001001`, `0x10003205`,
+`0x1000320a` and `0x1000520a` (and 0, when the slave's EEPROM id cannot be read).
+
+Both layouts are decoded into one `DriveSample` (`DriveSample.h`), which is all
+the driver reads, so `KeloDriveInput.msg` is the same for both. How the fields
+of the 174-byte struct correspond to the KD165 entries, and where the 170-byte
+layout puts them:
+
+| `txpdo1_t` field (offset) | KD165 entry | 170-byte offset |
+| --- | --- | --- |
+| `status1`, `status2` (2, 4) | Status1, Status2 | 2, 4 |
+| `sensor_ts` (6) | Loop_ts, ns | 6 |
+| `setpoint_ts` (14) | Ecat_ts, ns | 14 |
+| `encoder_1`, `velocity_1` (22, 26) | M1_position, M1_velocity | 22, 26 |
+| `current_1_q` (34) | M1_torque, normalised -1..+1, not amps | 30 |
+| `temperature_1` (66) | M1_temperature, raw | 34 |
+| `encoder_2`, `velocity_2` (70, 74) | M2_position, M2_velocity | 58, 62 |
+| `current_2_q` (82) | M2_torque, normalised -1..+1, not amps | 66 |
+| `temperature_2` (114) | M2_temperature, raw | 70 |
+| `encoder_pivot`, `velocity_pivot` (118, 122) | Pivot_position, Pivot_velocity | 94, 98 |
+| `voltage_bus` (126) | Sys_bus_voltage, V | 102 |
+| `temperature_imu` (162) | Sys_board_temperature, degC | 110 |
+| `pressure` (166) | Sys_ps_temperature, raw | 114 |
+| `current_in` (170) | Sys_bus_current, A | 106 |
+
+The other fields of `txpdo1_t` (d-axis, phase currents and voltages, the IMU
+slots) are reserved diagnostics or have no entry in the 170-byte layout; on a
+170-byte drive they read 0 on `~/wheels_input`, and its reserved entries are
+not published. Command1 is `0x0003` (enabled) or `0x0000` in the 170-byte
+layout, with the reserved bits and the Timestamp 0; the 174-byte layout is
+sent `0x000B` and `0x0008` and a setpoint timestamp of the sensor timestamp
+plus 100 µs. Dcmd is always 0.
 
 ## System requirements
 

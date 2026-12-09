@@ -67,8 +67,10 @@ enum WheelState {
 };
 
 // Status bits per KELO's "KELO Drive KD165 Ethercat Communication" (firmware
-// KD_VA_01_22). KeloDriveAPI.h's STAT1_* names describe an older drive and do
-// not apply. STATUS1 B4 and B5 always read 1 and carry nothing.
+// KD_VA_01_22), the same in both TxPDO layouts. KeloDriveAPI.h's older STAT1_*
+// names (STAT1_ENABLED1 to STAT1_DETECT) describe another drive and do not
+// apply; its STAT1_MOTOR_STATE_B0 onward and STAT2_* names do. STATUS1 B4 and
+// B5 always read 1 and carry nothing.
 constexpr std::uint16_t kStatus1ErrorMask = 0xFFC0;
 constexpr std::uint16_t kStatus1OkMask = 0x000C;  // OSSD_OK, PS_OK
 constexpr std::uint16_t kStatus2ErrorMask = 0xF7FC;
