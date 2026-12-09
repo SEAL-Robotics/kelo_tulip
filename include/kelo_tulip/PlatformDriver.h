@@ -62,6 +62,7 @@ extern "C" {
 #include "kelo_tulip/Utils.h"
 #include "kelo_tulip/WheelConfig.h"
 #include "kelo_tulip/WheelRecovery.h"
+#include "kelo_tulip/DriveSample.h"
 #include "kelo_tulip/EthercatBlackBox.h"
 #include "kelo_tulip/SampleInstant.h"
 #include "kelo_tulip/StopSequence.h"
@@ -132,7 +133,9 @@ public:
 	void requestStop() override;
 	bool stopRequested() const { return stopRequestedFlag.load(); }
 
-	txpdo1_t* getWheelProcessData(unsigned int wheel);
+	//! The wheel's latest input, decoded from its slave's process image in the
+	//! layout found by initEtherCAT.
+	DriveSample getWheelProcessData(unsigned int wheel);
 	void setWheelProcessData(unsigned int wheel, rxpdo1_t* data);
 
 	void reconnectSlave(int slave);
@@ -223,8 +226,10 @@ protected:
 
 	std::vector<EtherCATModule*> modules;
 
-	std::vector<txpdo1_t> processData;
-	std::vector<txpdo1_t> lastProcessData;
+	std::vector<DriveSample> processData;
+	std::vector<DriveSample> lastProcessData;
+	// Per wheel, from the slave's mapped sizes in initEtherCAT.
+	std::vector<DriveLayout> wheelLayouts;
 	long unsigned int current_ts;
 	std::vector<long unsigned int> wheel_setpoint_ts;
 	std::vector<long unsigned int> wheel_sensor_ts;

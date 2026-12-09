@@ -36,6 +36,8 @@ public:
 		std::memset(&outputs, 0, sizeof(outputs));
 		slaves[1].inputs = reinterpret_cast<uint8*>(&inputs);
 		slaves[1].outputs = reinterpret_cast<uint8*>(&outputs);
+		slaves[1].Ibytes = sizeof(txpdo1_t);
+		slaves[1].Obytes = sizeof(rxpdo1_t);
 		ASSERT_TRUE(bus()->initEtherCAT(slaves, 1));
 	}
 

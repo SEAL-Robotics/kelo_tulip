@@ -266,6 +266,8 @@ if(BUILD_TESTING)
 	target_link_libraries(test_platform_driver_sample_instant tulip_library)
 	ament_add_gtest(test_platform_driver_ros_odometry test/test_platform_driver_ros_odometry.cpp)
 	target_link_libraries(test_platform_driver_ros_odometry tulip_library)
+	ament_add_gtest(test_drive_layout test/test_drive_layout.cpp)
+	target_link_libraries(test_drive_layout tulip_library)
 
 	# Tests never join a live robot's DDS network: a shell on a robot, or a
 	# laptop on its LAN, may carry that robot's domain and peer list. Every

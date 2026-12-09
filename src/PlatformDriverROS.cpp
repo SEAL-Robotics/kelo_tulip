@@ -562,14 +562,14 @@ void PlatformDriverROS::calculateRobotVelocity(double& vx, double& vy, double& v
 		double s_w = wheelConfigs[i].model.casteroffset;
 		double s_d_ratio = s_w / d_w;
 
-		txpdo1_t* swData = driver->getWheelProcessData(i);
+		const DriveSample swData = driver->getWheelProcessData(i);
 		std::vector<double> encoderValue = driver->getEncoderValue(i);
 		double wl = (encoderValue[0] - prev_left_enc[i]) / dt;
 		double wr = -(encoderValue[1] - prev_right_enc[i]) / dt;
 		displacement += 0.5 * wheelConfigs[i].model.diameter * (fabs(norm(encoderValue[0] - prev_left_enc[i])) + fabs(norm(encoderValue[1] - prev_right_enc[i])));
 		prev_left_enc[i] = encoderValue[0];
 		prev_right_enc[i] = encoderValue[1];
-		double theta = norm(swData->encoder_pivot - wheelConfigs[i].a); // encoder_offset can be obtained from the yaml file or smartWheelDriver class
+		double theta = norm(swData.encoder_pivot - wheelConfigs[i].a); // encoder_offset can be obtained from the yaml file or smartWheelDriver class
 
 		if (!wheelConfigs[i].reverseVelocity) {
 			vx += r_w * ((wl + wr) * cos(theta)); // + 2 * s_d_ratio * (wl - wr) * sin(theta));
@@ -643,16 +643,11 @@ OdometryFreshnessTracker::Update PlatformDriverROS::calculateRobotVelocity2(doub
 	va = 0;
 	displacement = 0;
 
-	struct Sample {
-		uint64_t sensor_ts;
-		float encoder_1, encoder_2, encoder_pivot, velocity_1, velocity_2, velocity_pivot;
-	};
-	std::vector<Sample> samples(nWheels);
+	std::vector<DriveSample> samples(nWheels);
 	std::vector<uint64_t> timestamps(nWheels);
 	std::vector<int64_t> wheelInstantsNs(nWheels, kNoInstantNs);
 	for (int i = 0; i < nWheels; i++) {
-		volatile txpdo1_t* swData = driver->getWheelProcessData(i);
-		Sample& sm = samples[i];
+		DriveSample& sm = samples[i];
 		SampleInstant captured;
 		SampleInstant attempt;
 		bool haveCapture = false;
@@ -660,18 +655,12 @@ OdometryFreshnessTracker::Update PlatformDriverROS::calculateRobotVelocity2(doub
 		// read mutiple times if data has changed while reading
 		do
 		{
-			sm.sensor_ts = swData->sensor_ts;
-			sm.encoder_1 = swData->encoder_1;
-			sm.encoder_2 = swData->encoder_2;
-			sm.encoder_pivot = swData->encoder_pivot;
-			sm.velocity_1 = swData->velocity_1;
-			sm.velocity_2 = swData->velocity_2;
-			sm.velocity_pivot = swData->velocity_pivot;
+			sm = driver->getWheelProcessData(i);
 			if (driver->getSampleInstant(i, attempt)) {
 				captured = attempt;
 				haveCapture = true;
 			}
-		} while ((sm.sensor_ts != swData->sensor_ts) && --repcnt);
+		} while ((sm.sensor_ts != driver->getWheelProcessData(i).sensor_ts) && --repcnt);
 		timestamps[i] = sm.sensor_ts;
 		if (haveCapture)
 			wheelInstantsNs[i] = sampleInstantNs(captured, sm.sensor_ts, kMaxSampleGapNs);
@@ -857,50 +846,50 @@ void PlatformDriverROS::createOdomToBaseLinkTransform(geometry_msgs::msg::Transf
 void PlatformDriverROS::publishProcessDataInput() {
 	kelo_tulip::msg::KeloDrivesInput msg;
 	for (int i = 0; i < nWheels; i++) {
-		txpdo1_t* swData = driver->getWheelProcessData(i);
+		const DriveSample swData = driver->getWheelProcessData(i);
 		kelo_tulip::msg::KeloDriveInput wheel;
-		wheel.ddata = swData->ddata;
-		wheel.status1 = swData->status1;
-		wheel.status2 = swData->status2;
-		wheel.sensor_ts = swData->sensor_ts;
-		wheel.setpoint_ts = swData->setpoint_ts;
-		wheel.encoder_1 = swData->encoder_1;
-		wheel.velocity_1 = swData->velocity_1;
-		wheel.current_1_d = swData->current_1_d;
-		wheel.current_1_q = swData->current_1_q;
-		wheel.current_1_u = swData->current_1_u;
-		wheel.current_1_v = swData->current_1_v;
-		wheel.current_1_w = swData->current_1_w;
-		wheel.voltage_1 = swData->voltage_1;
-		wheel.voltage_1_u = swData->voltage_1_u;
-		wheel.voltage_1_v = swData->voltage_1_v;
-		wheel.voltage_1_w = swData->voltage_1_w;
-		wheel.temperature_1 = swData->temperature_1;
-		wheel.encoder_2 = swData->encoder_2;
-		wheel.velocity_2 = swData->velocity_2;
-		wheel.current_2_d = swData->current_2_d;
-		wheel.current_2_q = swData->current_2_q;
-		wheel.current_2_u = swData->current_2_u;
-		wheel.current_2_v = swData->current_2_v;
-		wheel.current_2_w = swData->current_2_w;
-		wheel.voltage_2 = swData->voltage_2;
-		wheel.voltage_2_u = swData->voltage_2_u;
-		wheel.voltage_2_v = swData->voltage_2_v;
-		wheel.voltage_2_w = swData->voltage_2_w;
-		wheel.temperature_2 = swData->temperature_2;
-		wheel.encoder_pivot = swData->encoder_pivot;
-		wheel.velocity_pivot = swData->velocity_pivot;
-		wheel.voltage_bus = swData->voltage_bus;
-		wheel.imu_ts = swData->imu_ts;
-		wheel.accel_x = swData->accel_x;
-		wheel.accel_y = swData->accel_y;
-		wheel.accel_z = swData->accel_z;
-		wheel.gyro_x = swData->gyro_x;
-		wheel.gyro_y = swData->gyro_y;
-		wheel.gyro_z = swData->gyro_z;
-		wheel.temperature_imu = swData->temperature_imu;
-		wheel.pressure = swData->pressure;
-		wheel.current_in = swData->current_in;
+		wheel.ddata = swData.ddata;
+		wheel.status1 = swData.status1;
+		wheel.status2 = swData.status2;
+		wheel.sensor_ts = swData.sensor_ts;
+		wheel.setpoint_ts = swData.setpoint_ts;
+		wheel.encoder_1 = swData.encoder_1;
+		wheel.velocity_1 = swData.velocity_1;
+		wheel.current_1_d = swData.current_1_d;
+		wheel.current_1_q = swData.current_1_q;
+		wheel.current_1_u = swData.current_1_u;
+		wheel.current_1_v = swData.current_1_v;
+		wheel.current_1_w = swData.current_1_w;
+		wheel.voltage_1 = swData.voltage_1;
+		wheel.voltage_1_u = swData.voltage_1_u;
+		wheel.voltage_1_v = swData.voltage_1_v;
+		wheel.voltage_1_w = swData.voltage_1_w;
+		wheel.temperature_1 = swData.temperature_1;
+		wheel.encoder_2 = swData.encoder_2;
+		wheel.velocity_2 = swData.velocity_2;
+		wheel.current_2_d = swData.current_2_d;
+		wheel.current_2_q = swData.current_2_q;
+		wheel.current_2_u = swData.current_2_u;
+		wheel.current_2_v = swData.current_2_v;
+		wheel.current_2_w = swData.current_2_w;
+		wheel.voltage_2 = swData.voltage_2;
+		wheel.voltage_2_u = swData.voltage_2_u;
+		wheel.voltage_2_v = swData.voltage_2_v;
+		wheel.voltage_2_w = swData.voltage_2_w;
+		wheel.temperature_2 = swData.temperature_2;
+		wheel.encoder_pivot = swData.encoder_pivot;
+		wheel.velocity_pivot = swData.velocity_pivot;
+		wheel.voltage_bus = swData.voltage_bus;
+		wheel.imu_ts = swData.imu_ts;
+		wheel.accel_x = swData.accel_x;
+		wheel.accel_y = swData.accel_y;
+		wheel.accel_z = swData.accel_z;
+		wheel.gyro_x = swData.gyro_x;
+		wheel.gyro_y = swData.gyro_y;
+		wheel.gyro_z = swData.gyro_z;
+		wheel.temperature_imu = swData.temperature_imu;
+		wheel.pressure = swData.pressure;
+		wheel.current_in = swData.current_in;
 		msg.wheels.push_back(wheel);
 	}
 	processDataInputPublisher->publish(msg);
@@ -910,7 +899,7 @@ void PlatformDriverROS::publishBattery() {
 	std_msgs::msg::Float32 msg;
 	double volt = 0;
 	for (unsigned int i = 0; i < wheelConfigs.size(); i++) {
-		double x = driver->getWheelProcessData(i)->voltage_bus;
+		double x = driver->getWheelProcessData(i).voltage_bus;
 		if (x > volt)
 			volt = x;
 	}	

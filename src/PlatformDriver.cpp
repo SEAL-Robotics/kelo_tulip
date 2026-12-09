@@ -127,6 +127,7 @@ PlatformDriver::PlatformDriver(const std::vector<WheelConfig>& wheelConfigs, con
 	wheel_sensor_ts.resize(nWheels, 0);
 	processData.resize(nWheels);
 	lastProcessData.resize(nWheels);
+	wheelLayouts.assign(nWheels, DriveLayout::Legacy174);
 
 	velocityPlatformController.initialise(wheelConfigs);
 
@@ -165,6 +166,25 @@ bool PlatformDriver::initEtherCAT2(ecx_contextt* ecx_context, int ecx_slavecount
 	return true;
 }
 
+namespace {
+
+bool isKnownDriveId(uint32 id) {
+	switch (id) {
+		case 24137745:
+		case 0:
+		case 0x17010091:
+		case 0x02001001:
+		case 0x10003205:
+		case 0x1000320a:
+		case 0x1000520a:
+			return true;
+		default:
+			return false;
+	}
+}
+
+}  // namespace
+
 bool PlatformDriver::initEtherCAT(ec_slavet* ecx_slaves, int ecx_slavecount) {
 	this->ecx_slaves = ecx_slaves;
 	// The (re)start sends frames of its own before the loop runs.
@@ -179,11 +199,23 @@ bool PlatformDriver::initEtherCAT(ec_slavet* ecx_slaves, int ecx_slavecount) {
 			return false;
 		}
 
-		if (ecx_slaves[slave].eep_id != 24137745 && ecx_slaves[slave].eep_id != 0 && ecx_slaves[slave].eep_id != 0x17010091 && 
-			ecx_slaves[slave].eep_id != 0x02001001  && ecx_slaves[slave].eep_id != 0x10003205) {
-			std::cout << "EtherCAT slave #" << i << " has wrong id: " << ecx_slaves[slave].eep_id << std::endl;
+		const ec_slavet& found = ecx_slaves[slave];
+		if (!isKnownDriveId(found.eep_id)) {
+			std::cout << "EtherCAT slave #" << i << " has wrong id: " << found.eep_id << std::endl;
 			return false;
 		}
+
+		// The layout comes from what the slave maps, not from its id: a size no
+		// layout has would make every field read from the wrong bytes.
+		if (!driveLayoutFromSizes(found.Ibytes, found.Obytes, wheelLayouts[i])) {
+			std::cout << "Wheel #" << i << " (slave #" << slave << ", product id 0x" << std::hex << found.eep_id
+				<< std::dec << ") maps " << found.Ibytes << " input and " << found.Obytes
+				<< " output bytes; expected " << sizeof(rxpdo1_t) << " output bytes and " << sizeof(txpdo1_t)
+				<< " or " << sizeof(txpdo_kd1xxa_t) << " input bytes. Refusing to start." << std::endl;
+			return false;
+		}
+		std::cout << "Wheel #" << i << " (slave #" << slave << ", product id 0x" << std::hex << found.eep_id
+			<< std::dec << ") uses the " << driveLayoutName(wheelLayouts[i]) << " input layout" << std::endl;
 	}
 
 	return true;
@@ -201,7 +233,7 @@ bool PlatformDriver::stepStateMachine() {
 	stepCount++;
 	lastProcessData = processData;
 	for (int i = 0; i < nWheels; i++)
-		processData[i] = *getWheelProcessData(i);
+		processData[i] = getWheelProcessData(i);
 	captureSampleInstants();
 
 	// TODO check if should take timestamp differently, or from each wheel separately
@@ -536,10 +568,10 @@ void PlatformDriver::reconnectSlave(int slave) {
 	if(slave >= 0) flagReconnectSlave = true;
 }
 
-txpdo1_t* PlatformDriver::getWheelProcessData(unsigned int wheel) {
+DriveSample PlatformDriver::getWheelProcessData(unsigned int wheel) {
 	// TODO: thread synchronization
-	int slave = wheelConfigs[wheel].ethercatNumber;
-	return (txpdo1_t*) ecx_slaves[slave].inputs;
+	const ec_slavet& slave = ecx_slaves[wheelConfigs[wheel].ethercatNumber];
+	return decodeDriveInput(slave.inputs, wheelLayouts[wheel]);
 }
 
 void PlatformDriver::setWheelProcessData(unsigned int wheel, rxpdo1_t* data) {
@@ -570,7 +602,7 @@ const	WheelData* PlatformDriver::getWheelData(unsigned int wheel) {
 
 bool PlatformDriver::hasWheelStatusEnabled(unsigned int wheel) {
 	int status1 = processData[wheel].status1;
-	return (status1 & STAT1_ENABLED1) > 0 && (status1 & STAT1_ENABLED2) > 0;
+	return (status1 & STAT1_MOTOR_STATE_B0) > 0 && (status1 & STAT1_MOTOR_STATE_B1) > 0;
 }
 
 bool PlatformDriver::hasWheelStatusError(unsigned int wheel) {
@@ -639,9 +671,9 @@ void PlatformDriver::resetErrorFlags() {
 	timestampError = false;
 
 	for (int i = 0; i < nWheels; i++) {
-		txpdo1_t* swData = getWheelProcessData(i);
-		wheel_sensor_ts[i] = swData->sensor_ts;
-		wheel_setpoint_ts[i] = swData->setpoint_ts;
+		const DriveSample swData = getWheelProcessData(i);
+		wheel_sensor_ts[i] = swData.sensor_ts;
+		wheel_setpoint_ts[i] = swData.setpoint_ts;
 	}
 }
 
@@ -664,16 +696,16 @@ void PlatformDriver::setWheelsEnable(std::vector<int> values) {
 int PlatformDriver::checkSmartwheelTimestamp() {
 	bool swOK = true;
 	for (int i = 0; i < nWheels; i++) {
-		txpdo1_t* swData = getWheelProcessData(i);
+		const DriveSample swData = getWheelProcessData(i);
 		bool error = false;
 
-		if (wheel_sensor_ts[i] < swData->sensor_ts)
-			wheel_sensor_ts[i] = swData->sensor_ts;
+		if (wheel_sensor_ts[i] < swData.sensor_ts)
+			wheel_sensor_ts[i] = swData.sensor_ts;
 		else
 			error = true;
 
-		if (wheel_setpoint_ts[i] < swData->setpoint_ts)
-			wheel_setpoint_ts[i] = swData->setpoint_ts;
+		if (wheel_setpoint_ts[i] < swData.setpoint_ts)
+			wheel_setpoint_ts[i] = swData.setpoint_ts;
 		else
 			error = true;
 
@@ -711,18 +743,18 @@ void PlatformDriver::SetState(int wheel, uint16_t state) {
 void PlatformDriver::updateEncoders() {
 	if(!encoderInitialized) {
 		for (int i = 0; i < nWheels; i++) {
-			txpdo1_t* wData = getWheelProcessData(i);
-			prev_encoder[i][0] = wData->encoder_1;
-			prev_encoder[i][1] = wData->encoder_2;
+			const DriveSample& wData = processData[i];
+			prev_encoder[i][0] = wData.encoder_1;
+			prev_encoder[i][1] = wData.encoder_2;
 		}
 		encoderInitialized = true;
 	}
 	
 	//count accumulative encoder value
 	for (int i = 0; i < nWheels; i++) {
-		txpdo1_t* wData = getWheelProcessData(i);
-		double curr_encoder1 = wData->encoder_1;
-		double curr_encoder2 = wData->encoder_2;
+		const DriveSample& wData = processData[i];
+		double curr_encoder1 = wData.encoder_1;
+		double curr_encoder2 = wData.encoder_2;
 		if (fabs(curr_encoder1 - prev_encoder[i][0]) > M_PI) {
 			if (curr_encoder1 < prev_encoder[i][0]) {
 				sum_encoder[i][0] += curr_encoder1 - prev_encoder[i][0] + 2 * M_PI;
@@ -754,16 +786,16 @@ void PlatformDriver::updateEncoders() {
 }
 
 void PlatformDriver::doStop() {
-	rxpdo1_t rxdata;
-	rxdata.timestamp = current_ts + 100 * 1000; // TODO
+	rxpdo1_t rxdata{};
 	rxdata.setpoint1 = 0;
 	rxdata.setpoint2 = 0;
 
 	for (int i = 0; i < nWheels; i++) {
+		rxdata.timestamp = driveCommandTimestamp(wheelLayouts[i], current_ts); // TODO
 		if (wheelEnabled[i] && initCounter > initTolerance)
-			rxdata.command1 = COM1_ENABLE1 | COM1_ENABLE2 | COM1_MODE_VELOCITY;
+			rxdata.command1 = driveCommand1(wheelLayouts[i], true);
 		else {
-			rxdata.command1 = COM1_MODE_VELOCITY;
+			rxdata.command1 = driveCommand1(wheelLayouts[i], false);
 		    initCounter++;
 			resetErrorFlags();
 		}
@@ -780,8 +812,7 @@ void PlatformDriver::doStop() {
 
 void PlatformDriver::doControl() {
 	/* initialise struct to be sent to wheels */
-	rxpdo1_t rxdata;
-	rxdata.timestamp = current_ts + 100 * 1000; // TODO
+	rxpdo1_t rxdata{};
 	rxdata.setpoint1 = 0;
 	rxdata.setpoint2 = 0;
 
@@ -805,11 +836,10 @@ void PlatformDriver::doControl() {
 	const bool holding = anyWheelHolding();
 
 	for (int i = 0; i < nWheels; i++) {
-		txpdo1_t* wheel_data = getWheelProcessData(i);
 		float setpoint1, setpoint2;
 
 		/* calculate wheel target velocity */
-		velocityPlatformController.calculateWheelTargetVelocity(i, wheel_data->encoder_pivot,
+		velocityPlatformController.calculateWheelTargetVelocity(i, processData[i].encoder_pivot,
                                                                 setpoint2, setpoint1);
 		setpoint2 *= -1; // because of inverted frame
 
@@ -834,11 +864,8 @@ void PlatformDriver::doControl() {
 	setpointSlew.step(wheelSetpoints.data(), hold, kHoldSetpointStep, releaseStep, wheelSetpoints.data());
 
 	for (int i = 0; i < nWheels; i++) {
-		if (wheelEnabled[i])
-			rxdata.command1 = COM1_ENABLE1 | COM1_ENABLE2 | COM1_MODE_VELOCITY;
-		else
-			rxdata.command1 = COM1_MODE_VELOCITY;
-
+		rxdata.command1 = driveCommand1(wheelLayouts[i], wheelEnabled[i]);
+		rxdata.timestamp = driveCommandTimestamp(wheelLayouts[i], current_ts);
 		rxdata.command2 = COM2_MODE_VELOCITY;
 		rxdata.limit1_p = wheelConfigs[i].model.currentlimit;
 		rxdata.limit1_n = -wheelConfigs[i].model.currentlimit;
@@ -855,13 +882,13 @@ void PlatformDriver::doControl() {
 }
 
 void PlatformDriver::doDisable() {
-	rxpdo1_t rxdata;
-	rxdata.timestamp = current_ts + 100 * 1000;
+	rxpdo1_t rxdata{};
 	rxdata.setpoint1 = 0;
 	rxdata.setpoint2 = 0;
-	rxdata.command1 = COM1_MODE_VELOCITY;
 	rxdata.command2 = COM2_MODE_VELOCITY;
 	for (int i = 0; i < nWheels; i++) {
+		rxdata.timestamp = driveCommandTimestamp(wheelLayouts[i], current_ts);
+		rxdata.command1 = driveCommand1(wheelLayouts[i], false);
 		rxdata.limit1_p = wheelConfigs[i].model.standbycurrent;
 		rxdata.limit1_n = -wheelConfigs[i].model.standbycurrent;
 		rxdata.limit2_p = wheelConfigs[i].model.standbycurrent;
@@ -918,7 +945,7 @@ bool PlatformDriver::anyWheelHolding() const {
 
 void PlatformDriver::doWheelRecovery(unsigned int wheel) {
 	const bool operatorWants = operatorEnable[wheel].load();
-	const txpdo1_t& data = processData[wheel];
+	const DriveSample& data = processData[wheel];
 	const WheelRecoveryMachine::Input input{recoveryClockMs, operatorWants,
 		wheelNeedsRecovery(data.status1, data.status2, operatorWants), wheelLinkUp(wheel),
 		wheelStatusSane(data.status1, data.status2), wheelInSafeTorqueOff(data.status1),
@@ -938,7 +965,7 @@ void PlatformDriver::logRecoveryEvents(unsigned int wheel, unsigned int events) 
 	if (events == 0)
 		return;
 	const auto has = [events](RecoveryEvent event) { return (events & event) != 0; };
-	const txpdo1_t& data = processData[wheel];
+	const DriveSample& data = processData[wheel];
 	const int slave = wheelConfigs[wheel].ethercatNumber;
 	RtLog& log = RtLog::instance();
 	const unsigned int w = wheel;
@@ -997,7 +1024,7 @@ void PlatformDriver::recordBlackBoxSample() {
 	sample.wheelCount = static_cast<std::uint8_t>(recorded);
 	for (int i = 0; i < recorded; i++) {
 		const int slave = wheelConfigs[i].ethercatNumber;
-		const txpdo1_t& in = *reinterpret_cast<const txpdo1_t*>(ecx_slaves[slave].inputs);
+		const DriveSample& in = processData[i];
 		const rxpdo1_t& out = *reinterpret_cast<const rxpdo1_t*>(ecx_slaves[slave].outputs);
 		WheelSample& w = sample.wheels[i];
 		w.sensorTs = in.sensor_ts;
